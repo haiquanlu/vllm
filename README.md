@@ -9,7 +9,7 @@ git checkout deepconf
 LLM_USE_PRECOMPILED=1 pip install --editable .
 ```
 
-##
+## Modifications
 ### 1. Change the stop reason to ‘<early_stopping>’
 ```diff
 # vllm/v1/engine/output_processor.py#L421
