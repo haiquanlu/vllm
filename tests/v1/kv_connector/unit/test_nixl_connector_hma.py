@@ -564,3 +564,87 @@ def test_compute_physical_blocks_per_logical(ssm_sizes, block_len, expected_rati
     )
 
     assert compute_physical_blocks_per_logical(ssm_sizes, block_len) == expected_ratio
+
+
+@pytest.mark.cpu_test
+def test_derive_gdn_conv_split(monkeypatch):
+    """GDN uses q/k/v conv-state regions, where v can differ from q and k."""
+    from vllm.distributed.kv_transfer.kv_connector.v1.ssm_conv_transfer_utils import (
+        derive_mamba_conv_split,
+    )
+    from vllm.model_executor.layers.mamba import mamba_utils
+    from vllm.v1.attention.backends.registry import MambaAttentionBackendEnum
+    from vllm.v1.kv_cache_interface import MambaSpec
+
+    monkeypatch.setenv("VLLM_SSM_CONV_STATE_LAYOUT", "DS")
+    mamba_utils.get_conv_state_layout.cache_clear()
+
+    spec = MambaSpec(
+        block_size=1,
+        shapes=((112, 3), (8, 8, 4)),
+        dtypes=(torch.bfloat16, torch.bfloat16),
+        mamba_type=MambaAttentionBackendEnum.GDN_ATTN,
+    )
+
+    split = derive_mamba_conv_split(spec, local_tp=2)
+
+    assert split.local_dims == (24, 24, 64)
+    assert split.region_bytes == (144, 144, 384)
+    assert split.local_conv_offsets == [(0, 144), (144, 144), (288, 384)]
+    assert split.ssm_sizes == (672, 512)
+    assert split.remote_conv_offsets(local_rank_offset=1, tp_ratio=2) == [
+        (144, 144),
+        (432, 144),
+        (960, 384),
+    ]
+
+
+@pytest.mark.cpu_test
+def test_derive_mamba2_conv_split_unchanged(monkeypatch):
+    """Mamba2 keeps the existing x/B/C decomposition."""
+    from vllm.distributed.kv_transfer.kv_connector.v1.ssm_conv_transfer_utils import (
+        derive_mamba_conv_split,
+    )
+    from vllm.model_executor.layers.mamba import mamba_utils
+    from vllm.v1.attention.backends.registry import MambaAttentionBackendEnum
+    from vllm.v1.kv_cache_interface import MambaSpec
+
+    monkeypatch.setenv("VLLM_SSM_CONV_STATE_LAYOUT", "DS")
+    mamba_utils.get_conv_state_layout.cache_clear()
+
+    spec = MambaSpec(
+        block_size=1,
+        shapes=((128, 3), (4, 16, 8)),
+        dtypes=(torch.bfloat16, torch.bfloat16),
+        mamba_type=MambaAttentionBackendEnum.MAMBA2,
+    )
+
+    split = derive_mamba_conv_split(spec, local_tp=2)
+
+    assert split.local_dims == (64, 32, 32)
+    assert split.region_bytes == (384, 192, 192)
+    assert split.local_conv_offsets == [(0, 384), (384, 192), (576, 192)]
+
+
+@pytest.mark.cpu_test
+def test_derive_gdn_conv_split_rejects_non_gdn_layout(monkeypatch):
+    """Do not reinterpret other GDN_ATTN-style layouts, such as KDA, as q/k/v."""
+    from vllm.distributed.kv_transfer.kv_connector.v1.ssm_conv_transfer_utils import (
+        derive_mamba_conv_split,
+    )
+    from vllm.model_executor.layers.mamba import mamba_utils
+    from vllm.v1.attention.backends.registry import MambaAttentionBackendEnum
+    from vllm.v1.kv_cache_interface import MambaSpec
+
+    monkeypatch.setenv("VLLM_SSM_CONV_STATE_LAYOUT", "DS")
+    mamba_utils.get_conv_state_layout.cache_clear()
+
+    spec = MambaSpec(
+        block_size=1,
+        shapes=((64, 3), (64, 3), (64, 3), (8, 8, 8)),
+        dtypes=(torch.bfloat16,) * 4,
+        mamba_type=MambaAttentionBackendEnum.GDN_ATTN,
+    )
+
+    with pytest.raises(NotImplementedError, match="exactly two states"):
+        derive_mamba_conv_split(spec, local_tp=2)

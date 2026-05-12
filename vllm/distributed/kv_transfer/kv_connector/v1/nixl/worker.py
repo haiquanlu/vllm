@@ -1057,7 +1057,7 @@ class NixlConnectorWorker:
         tp_ratio: int,
         transfer_info: EngineTransferInfo,
     ) -> list[tuple[int, int, int]]:
-        """Build 4 remote desc regions (x, B, C, ssm) per layer for
+        """Build 4 remote desc regions (conv0, conv1, conv2, ssm) per layer for
         the 3-read transfer.  For hetero-TP, each D rank reads only its
         sub-projection slice from the P rank."""
         assert self._conv_decomp is not None
@@ -1076,11 +1076,15 @@ class NixlConnectorWorker:
         else:
             # NOTE (ZhanqiuHu): tp_ratio < 0 means P_TP > D_TP, so P pages
             # are smaller than D's. self._conv_decomp has D-sized dimensions,
-            # but we need P-sized offsets. Scale down by |tp_ratio|.
+            # but we need P-sized offsets. Scale each conv region down by
+            # |tp_ratio|.
             abs_ratio = -tp_ratio
-            xb_p = self._conv_decomp.x_bytes // abs_ratio
-            bb_p = self._conv_decomp.b_bytes // abs_ratio
-            conv_offsets = [(0, xb_p), (xb_p, bb_p), (xb_p + bb_p, bb_p)]
+            conv_offsets = []
+            offset = 0
+            for local_region_size in self._conv_decomp.region_bytes:
+                remote_region_size = local_region_size // abs_ratio
+                conv_offsets.append((offset, remote_region_size))
+                offset += remote_region_size
             ssm_read_size = nixl_agent_meta.ssm_sizes[1]
 
         remote_physical_per_logical = transfer_info.remote_physical_blocks_per_logical
