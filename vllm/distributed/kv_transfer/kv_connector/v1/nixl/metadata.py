@@ -108,7 +108,6 @@ def compute_nixl_compatibility_hash(
         "vllm_version": vllm_version,
         "nixl_connector_version": NIXL_CONNECTOR_VERSION,
         # Model architecture - affects KV cache shape
-        "model": model_config.model,
         "dtype": str(model_config.dtype),
         "num_kv_heads": model_config.get_total_num_kv_heads(),
         "head_size": model_config.get_head_size(),
@@ -122,10 +121,9 @@ def compute_nixl_compatibility_hash(
 
     compat_hash = hash_factors(factors)
     logger.debug(
-        "NIXL compatibility hash: %s (model=%s, dtype=%s, num_kv_heads=%d, "
+        "NIXL compatibility hash: %s (dtype=%s, num_kv_heads=%d, "
         "cache_dtype=%s, attn_backend=%s)",
         compat_hash,
-        factors["model"],
         factors["dtype"],
         factors["num_kv_heads"],
         factors["cache_dtype"],
