@@ -271,6 +271,16 @@ async def handle_chat_completions(request: Request):
     return await _handle_completions("/chat/completions", request)
 
 
+@app.get("/v1/models")
+async def handle_models(request: Request):
+    """Proxy the OpenAI-compatible models endpoint for readiness checks."""
+    client_info = get_next_client(request.app, "decode")
+    headers = {"Authorization": f"Bearer {os.environ.get('OPENAI_API_KEY')}"}
+    response = await client_info["client"].get("/models", headers=headers)
+    response.raise_for_status()
+    return response.json()
+
+
 @app.get("/healthcheck")
 async def healthcheck():
     """Simple endpoint to check if the server is running."""
