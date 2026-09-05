@@ -633,6 +633,18 @@ class NixlConnectorScheduler:
             self._reqs_need_save.pop(request.request_id, None)
             return False, None
 
+        if is_d_node and not params.get("retain_decode_kv", True):
+            logger.debug(
+                "NIXLConnector request_finished(%s) releasing Decode KV "
+                "blocks immediately because retain_decode_kv=False",
+                request.request_id,
+            )
+            # update_state_after_alloc() registered this request as part of a
+            # transfer batch. Tell the worker that no future P-side pull will
+            # consume these blocks so it can drop its request bookkeeping too.
+            self._reqs_not_processed.add(request.request_id)
+            return False, None
+
         # TODO: check whether block_ids actually ever be 0. If not we could
         # remove the conditional below
         delay_free_blocks = any(len(group) > 0 for group in block_ids)

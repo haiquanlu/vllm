@@ -557,6 +557,41 @@ def test_d_node_request_finished_delays_block_free():
     assert req_id in conn._reqs_need_send
 
 
+def test_d_node_request_finished_releases_blocks_when_retention_disabled():
+    """D-node immediately frees blocks when the request opts out of retention."""
+    vllm_config = create_vllm_config(
+        kv_connector_extra_config=BIDIR_KV_EXTRA_CONFIG,
+    )
+    scheduler = create_scheduler(vllm_config)
+    BS = vllm_config.cache_config.block_size
+    req = create_request(
+        request_id=20,
+        block_size=BS,
+        num_tokens=int(BS * 2.5),
+        do_remote_prefill=True,
+    )
+    assert req.kv_transfer_params is not None
+    req.kv_transfer_params["retain_decode_kv"] = False
+    scheduler.add_request(req)
+    req_id = req.request_id
+
+    so = scheduler.schedule()
+    scheduler.update_from_output(
+        so, create_model_runner_output(reqs=[], finished_recving={req_id})
+    )
+    so = scheduler.schedule()
+    eco = scheduler.update_from_output(
+        so, create_model_runner_output(reqs=[req], use_eos=True)
+    )
+
+    assert req.status == RequestStatus.FINISHED_STOPPED
+    assert eco[0].outputs[0].kv_transfer_params is None
+    assert req_id not in scheduler.requests
+    conn = scheduler.connector.connector_scheduler
+    assert req_id not in conn._reqs_need_send
+    assert req_id in conn._reqs_not_processed
+
+
 def test_d_node_request_finished_remote_num_tokens():
     """D-node kv_transfer_params includes correct remote_num_tokens."""
     vllm_config = create_vllm_config(
